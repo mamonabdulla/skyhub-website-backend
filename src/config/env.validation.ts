@@ -7,35 +7,101 @@ export function validateEnvironment(config: Record<string, unknown>) {
     'DATABASE_NAME',
     'JWT_SECRET',
     'JWT_EXPIRES_IN',
-    'MAIL_HOST',
-    'MAIL_PORT',
-    'MAIL_USER',
-    'MAIL_PASSWORD',
-    'MAIL_FROM',
   ];
 
+  // ========================================
+  // EMAIL PROVIDER CONFIGURATION
+  // ========================================
+
+  const mailProvider = String(
+    config.MAIL_PROVIDER || 'smtp',
+  )
+    .trim()
+    .toLowerCase();
+
+  if (!['smtp', 'resend'].includes(mailProvider)) {
+    throw new Error(
+      'MAIL_PROVIDER must be smtp or resend',
+    );
+  }
+
+  config.MAIL_PROVIDER = mailProvider;
+
+  // SMTP REQUIRED VARIABLES
+  if (mailProvider === 'smtp') {
+    required.push(
+      'MAIL_HOST',
+      'MAIL_PORT',
+      'MAIL_USER',
+      'MAIL_PASSWORD',
+      'MAIL_FROM',
+    );
+  }
+
+  // RESEND REQUIRED VARIABLES
+  if (mailProvider === 'resend') {
+    required.push(
+      'RESEND_API_KEY',
+      'RESEND_FROM',
+    );
+  }
+
+  // ========================================
+  // REQUIRED ENVIRONMENT VARIABLES
+  // ========================================
+
   for (const key of required) {
-    if (typeof config[key] !== 'string' || !config[key].trim()) {
-      throw new Error(`Missing or empty environment variable: ${key}`);
+    if (
+      typeof config[key] !== 'string' ||
+      !config[key].trim()
+    ) {
+      throw new Error(
+        `Missing or empty environment variable: ${key}`,
+      );
     }
   }
 
-  for (const key of ['DATABASE_PORT', 'MAIL_PORT', 'PORT']) {
+  // ========================================
+  // PORT VALIDATION
+  // ========================================
+
+  const portKeys = [
+    'DATABASE_PORT',
+    'PORT',
+  ];
+
+  if (mailProvider === 'smtp') {
+    portKeys.push('MAIL_PORT');
+  }
+
+  for (const key of portKeys) {
     const value = config[key];
 
     if (value === undefined || value === '') {
       if (key === 'PORT') continue;
-      throw new Error(`Missing environment variable: ${key}`);
+
+      throw new Error(
+        `Missing environment variable: ${key}`,
+      );
     }
 
     const port = Number(value);
 
-    if (!Number.isInteger(port) || port < 1 || port > 65535) {
-      throw new Error(`Invalid port number in ${key}`);
+    if (
+      !Number.isInteger(port) ||
+      port < 1 ||
+      port > 65535
+    ) {
+      throw new Error(
+        `Invalid port number in ${key}`,
+      );
     }
   }
 
+  // ========================================
   // DATABASE SSL CONFIGURATION
+  // ========================================
+
   if (
     config.DATABASE_SSL === undefined ||
     config.DATABASE_SSL === ''
@@ -44,23 +110,49 @@ export function validateEnvironment(config: Record<string, unknown>) {
   }
 
   if (
-    !['true', 'false'].includes(String(config.DATABASE_SSL))
+    !['true', 'false'].includes(
+      String(config.DATABASE_SSL),
+    )
   ) {
-    throw new Error('DATABASE_SSL must be true or false');
+    throw new Error(
+      'DATABASE_SSL must be true or false',
+    );
   }
 
-  if (!/^\d+[smhd]$/.test(String(config.JWT_EXPIRES_IN))) {
-    throw new Error('JWT_EXPIRES_IN must be a duration such as 15m or 1h');
+  // ========================================
+  // JWT CONFIGURATION
+  // ========================================
+
+  if (
+    !/^\d+[smhd]$/.test(
+      String(config.JWT_EXPIRES_IN),
+    )
+  ) {
+    throw new Error(
+      'JWT_EXPIRES_IN must be a duration such as 15m or 1h',
+    );
   }
+
+  // ========================================
+  // APPLICATION ENVIRONMENT
+  // ========================================
 
   const environment = config.NODE_ENV;
 
   if (
     environment !== undefined &&
-    !['development', 'test', 'production'].includes(String(environment))
+    !['development', 'test', 'production'].includes(
+      String(environment),
+    )
   ) {
-    throw new Error('NODE_ENV must be development, test, or production');
+    throw new Error(
+      'NODE_ENV must be development, test, or production',
+    );
   }
+
+  // ========================================
+  // PRODUCTION SECURITY
+  // ========================================
 
   if (environment === 'production') {
     if (String(config.JWT_SECRET).length < 32) {
@@ -69,8 +161,13 @@ export function validateEnvironment(config: Record<string, unknown>) {
       );
     }
 
-    if (!config.CORS_ORIGINS || !String(config.CORS_ORIGINS).trim()) {
-      throw new Error('CORS_ORIGINS is required in production');
+    if (
+      !config.CORS_ORIGINS ||
+      !String(config.CORS_ORIGINS).trim()
+    ) {
+      throw new Error(
+        'CORS_ORIGINS is required in production',
+      );
     }
   }
 

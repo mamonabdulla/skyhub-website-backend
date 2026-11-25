@@ -9,27 +9,53 @@ import { MailService } from './mail.service';
     MailerModule.forRootAsync({
       inject: [ConfigService],
 
-      useFactory: (configService: ConfigService) => ({
-        transport: {
-          host: configService.get<string>('MAIL_HOST'),
+      useFactory: (configService: ConfigService) => {
+        const provider = (
+          configService.get<string>('MAIL_PROVIDER') ||
+          'smtp'
+        )
+          .trim()
+          .toLowerCase();
 
-          port: Number(
-            configService.get<string>('MAIL_PORT'),
-          ),
+        // RESEND PROVIDER
+        // SMTP connection is not required.
+        if (provider === 'resend') {
+          return {
+            transport: {
+              jsonTransport: true,
+            },
 
-          secure: false,
+            defaults: {
+              from: configService.get<string>('RESEND_FROM'),
+            },
+          };
+        }
 
-          auth: {
-            user: configService.get<string>('MAIL_USER'),
+        // SMTP PROVIDER
+        const port = Number(
+          configService.get<string>('MAIL_PORT'),
+        );
 
-            pass: configService.get<string>('MAIL_PASSWORD'),
+        return {
+          transport: {
+            host: configService.get<string>('MAIL_HOST'),
+
+            port,
+
+            secure: port === 465,
+
+            auth: {
+              user: configService.get<string>('MAIL_USER'),
+
+              pass: configService.get<string>('MAIL_PASSWORD'),
+            },
           },
-        },
 
-        defaults: {
-          from: configService.get<string>('MAIL_FROM'),
-        },
-      }),
+          defaults: {
+            from: configService.get<string>('MAIL_FROM'),
+          },
+        };
+      },
     }),
   ],
 
