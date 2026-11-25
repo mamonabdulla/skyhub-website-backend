@@ -36,4 +36,26 @@ export class DashboardController {
   getOverview() {
     return this.dashboardService.getOverview();
   }
+
+  // =====================================
+  // PENDING ADMISSION DETAILS
+  // GET /dashboard/alerts/pending-admissions
+  // =====================================
+
+  @Get('alerts/pending-admissions')
+  getPendingAdmissionDetails() {
+    return this.dashboardService
+      .getPendingAdmissionDetails();
+  }
+
+  // =====================================
+  // ACCOUNTS WITH DUE DETAILS
+  // GET /dashboard/alerts/accounts-with-due
+  // =====================================
+
+  @Get('alerts/accounts-with-due')
+  getAccountsWithDueDetails() {
+    return this.dashboardService
+      .getAccountsWithDueDetails();
+  }
 }

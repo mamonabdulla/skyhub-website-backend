@@ -1199,6 +1199,233 @@ export class DashboardService {
     );
   }
 
+    // =====================================
+  // PENDING ADMISSION ALERT DETAILS
+  // =====================================
+
+  async getPendingAdmissionDetails() {
+    const applications = await this.admissions.find({
+      where: {
+        status: In(PENDING_ADMISSION_STATUSES),
+      },
+
+      select: {
+        id: true,
+        applicationId: true,
+        fullName: true,
+        preferredCourse: true,
+        status: true,
+        createdAt: true,
+      },
+
+      order: {
+        createdAt: 'DESC',
+        id: 'DESC',
+      },
+    });
+
+    return {
+      total: applications.length,
+
+      items: applications.map((application) => ({
+        id: application.id,
+
+        applicationId:
+          application.applicationId,
+
+        fullName:
+          application.fullName,
+
+        preferredCourse:
+          application.preferredCourse,
+
+        status:
+          application.status,
+
+        createdAt:
+          application.createdAt,
+      })),
+    };
+  }
+
+  // =====================================
+  // OUTSTANDING FEE ALERT DETAILS
+  // =====================================
+
+  async getAccountsWithDueDetails() {
+    const rows = await this.dataSource.query(
+      `
+      WITH transaction_totals AS (
+        SELECT
+          account_id,
+
+          COALESCE(
+            SUM(amount) FILTER (
+              WHERE type = $1
+            ),
+            0
+          ) AS total_paid,
+
+          COALESCE(
+            SUM(amount) FILTER (
+              WHERE type = $2
+            ),
+            0
+          ) AS total_refunded
+
+        FROM student_fee_transactions
+
+        WHERE status = $3
+
+        GROUP BY account_id
+      ),
+
+      account_summary AS (
+        SELECT
+          account.id AS "accountId",
+
+          enrollment.id AS "enrollmentId",
+
+          student.id AS "studentUuid",
+
+          student."studentId",
+
+          student."fullName",
+
+          course.name AS "courseName",
+
+          course.code AS "courseCode",
+
+          batch."batchCode",
+
+          enrollment.status::text
+            AS "enrollmentStatus",
+
+          account."courseFee"
+            AS "courseFee",
+
+          account."discountAmount"
+            AS "discountAmount",
+
+          account."courseFee"
+            - account."discountAmount"
+            AS "netPayable",
+
+          COALESCE(
+            transactions.total_paid,
+            0
+          ) AS "totalPaid",
+
+          COALESCE(
+            transactions.total_refunded,
+            0
+          ) AS "totalRefunded",
+
+          COALESCE(
+            transactions.total_paid,
+            0
+          )
+          -
+          COALESCE(
+            transactions.total_refunded,
+            0
+          ) AS "netPaid"
+
+        FROM student_fee_accounts AS account
+
+        INNER JOIN course_enrollments AS enrollment
+          ON enrollment.id = account.enrollment_id
+
+        INNER JOIN students AS student
+          ON student.id = enrollment.student_id
+
+        INNER JOIN academy_courses AS course
+          ON course.id = enrollment.course_id
+
+        INNER JOIN academy_batches AS batch
+          ON batch.id = enrollment.batch_id
+
+        LEFT JOIN transaction_totals AS transactions
+          ON transactions.account_id = account.id
+      ),
+
+      due_accounts AS (
+        SELECT
+          *,
+
+          GREATEST(
+            "netPayable" - "netPaid",
+            0
+          ) AS "outstandingFees"
+
+        FROM account_summary
+
+        WHERE "netPayable" > "netPaid"
+      )
+
+      SELECT
+        "accountId",
+        "enrollmentId",
+        "studentUuid",
+        "studentId",
+        "fullName",
+        "courseName",
+        "courseCode",
+        "batchCode",
+        "enrollmentStatus",
+
+        "courseFee"::numeric(24,2)::text
+          AS "courseFee",
+
+        "discountAmount"::numeric(24,2)::text
+          AS "discountAmount",
+
+        "netPayable"::numeric(24,2)::text
+          AS "netPayable",
+
+        "totalPaid"::numeric(24,2)::text
+          AS "totalPaid",
+
+        "totalRefunded"::numeric(24,2)::text
+          AS "totalRefunded",
+
+        "netPaid"::numeric(24,2)::text
+          AS "netPaid",
+
+        "outstandingFees"::numeric(24,2)::text
+          AS "outstandingFees",
+
+        SUM("outstandingFees") OVER ()
+          ::numeric(24,2)::text
+          AS "totalOutstandingFees"
+
+      FROM due_accounts
+
+      ORDER BY
+        due_accounts."outstandingFees" DESC,
+        due_accounts."fullName" ASC,
+        due_accounts."accountId" ASC
+      `,
+      [
+        FeeTransactionType.PAYMENT,
+        FeeTransactionType.REFUND,
+        FeeTransactionStatus.POSTED,
+      ],
+    );
+
+    return {
+      total: rows.length,
+
+      totalOutstandingFees:
+        rows[0]?.totalOutstandingFees ?? '0.00',
+
+      items: rows.map(
+        ({ totalOutstandingFees, ...item }) =>
+          item,
+      ),
+    };
+  }
+
   // =====================================
   // COMPLETE DASHBOARD OVERVIEW
   // =====================================
