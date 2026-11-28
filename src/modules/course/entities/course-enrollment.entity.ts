@@ -1,9 +1,9 @@
-
 import {
   Column, CreateDateColumn, Entity, Index,
   JoinColumn, ManyToOne, OneToMany,
   PrimaryGeneratedColumn, UpdateDateColumn,
 } from 'typeorm';
+
 import { Student } from '../../student/entities/student.entity';
 import { AcademyCourse } from './course.entity';
 import { CourseBatch } from './course-batch.entity';
@@ -58,6 +58,16 @@ export class CourseEnrollment {
 
   @Column({ type: 'date', default: () => 'CURRENT_DATE' })
   enrolledOn: string;
+
+  // =====================================
+  // ACTUAL COURSE COMPLETION DATE
+  // =====================================
+
+  @Column({
+    type: 'date',
+    nullable: true,
+  })
+  completedOn: string | null;
 
   @Column({ type: 'text', nullable: true })
   notes: string | null;

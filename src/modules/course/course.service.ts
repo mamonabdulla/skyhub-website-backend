@@ -890,7 +890,7 @@ export class CourseService {
     );
   }
 
-  // =====================================
+    // =====================================
   // UPDATE ENROLLMENT STATUS
   // =====================================
 
@@ -914,6 +914,10 @@ export class CourseService {
           );
         }
 
+        // =====================================
+        // VALIDATE STATUS TRANSITION
+        // =====================================
+
         if (
           !TRANSITIONS[enrollment.status].includes(
             dto.status,
@@ -926,6 +930,93 @@ export class CourseService {
 
         const previous = enrollment.status;
 
+        // =====================================
+        // BANGLADESH LOCAL DATE
+        // =====================================
+
+        const dateParts = new Intl.DateTimeFormat(
+          'en-GB',
+          {
+            timeZone: 'Asia/Dhaka',
+            year: 'numeric',
+            month: '2-digit',
+            day: '2-digit',
+          },
+        ).formatToParts(new Date());
+
+        const year = dateParts.find(
+          (part) => part.type === 'year',
+        )?.value;
+
+        const month = dateParts.find(
+          (part) => part.type === 'month',
+        )?.value;
+
+        const day = dateParts.find(
+          (part) => part.type === 'day',
+        )?.value;
+
+        const today = `${year}-${month}-${day}`;
+
+        // =====================================
+        // COURSE COMPLETION DATE
+        // =====================================
+
+        if (
+          dto.status === EnrollmentStatus.COMPLETED
+        ) {
+          const completedOn =
+            dto.completedOn ?? today;
+
+          if (
+            !/^\d{4}-\d{2}-\d{2}$/.test(
+              completedOn,
+            )
+          ) {
+            throw new BadRequestException(
+              'Completion date must be in YYYY-MM-DD format',
+            );
+          }
+
+          const parsedDate = new Date(
+            `${completedOn}T00:00:00Z`,
+          );
+
+          if (
+            Number.isNaN(parsedDate.getTime()) ||
+            parsedDate.toISOString().slice(0, 10) !==
+              completedOn
+          ) {
+            throw new BadRequestException(
+              'Invalid course completion date',
+            );
+          }
+
+          if (completedOn < enrollment.enrolledOn) {
+            throw new BadRequestException(
+              'Completion date cannot precede enrollment date',
+            );
+          }
+
+          if (completedOn > today) {
+            throw new BadRequestException(
+              'Completion date cannot be in the future',
+            );
+          }
+
+          enrollment.completedOn = completedOn;
+        } else {
+          if (dto.completedOn != null) {
+            throw new BadRequestException(
+              'Completion date is only allowed for completed enrollments',
+            );
+          }
+        }
+
+        // =====================================
+        // SAVE ENROLLMENT
+        // =====================================
+
         enrollment.status = dto.status;
 
         await manager.save(enrollment);
@@ -936,15 +1027,29 @@ export class CourseService {
             manager,
           );
 
+        // =====================================
+        // ENROLLMENT & STUDENT ACTIVITY HISTORY
+        // =====================================
+
         await this.history(
           manager,
           detailed,
           'STATUS_CHANGED',
           {
             from: previous,
+
             to: dto.status,
+
             reason:
               dto.reason?.trim() || null,
+
+            ...(dto.status ===
+            EnrollmentStatus.COMPLETED
+              ? {
+                  completedOn:
+                    detailed.completedOn,
+                }
+              : {}),
           },
           actorId,
         );

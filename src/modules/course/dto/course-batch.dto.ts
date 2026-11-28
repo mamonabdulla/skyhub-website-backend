@@ -1,10 +1,10 @@
-
 import { Type } from 'class-transformer';
 import {
   IsDateString, IsEnum, IsInt, IsNumberString,
   IsOptional, IsString, IsUUID, Matches,
   Max, MaxLength, Min, MinLength,
 } from 'class-validator';
+
 import { CourseStatus } from '../entities/course.entity';
 import { BatchStatus } from '../entities/course-batch.entity';
 import { EnrollmentStatus } from '../entities/course-enrollment.entity';
@@ -169,6 +169,10 @@ export class CreateEnrollmentDto {
   notes?: string;
 }
 
+// =====================================
+// ENROLLMENT STATUS & COMPLETION
+// =====================================
+
 export class EnrollmentStatusDto {
   @IsEnum(EnrollmentStatus)
   status: EnrollmentStatus;
@@ -177,6 +181,16 @@ export class EnrollmentStatusDto {
   @IsString()
   @MaxLength(2000)
   reason?: string;
+
+  // Actual Course Completion Date
+
+  @IsOptional()
+  @IsString()
+  @Matches(/^\d{4}-\d{2}-\d{2}$/, {
+    message: 'Completion date must be in YYYY-MM-DD format',
+  })
+  @IsDateString({ strict: true })
+  completedOn?: string;
 }
 
 export class TransferEnrollmentDto {
