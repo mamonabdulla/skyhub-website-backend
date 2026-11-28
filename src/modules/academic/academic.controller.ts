@@ -1,4 +1,3 @@
-
 import {
   Body,
   Controller,
@@ -147,10 +146,29 @@ export class AcademicController {
 
     @Body()
     dto: UpdateAcademicAssessmentDto,
+
+    @Req()
+    request: AuthenticatedRequest,
   ) {
     return this.academicService.updateAssessment(
       id,
       dto,
+      request.user.id,
+    );
+  }
+
+  // =====================================
+  // COURSE FINAL RESULT HISTORY
+  // GET /academic/enrollments/:id/final-results
+  // =====================================
+
+  @Get('enrollments/:id/final-results')
+  getFinalResultHistory(
+    @Param('id', ParseUUIDPipe)
+    id: string,
+  ) {
+    return this.academicService.getFinalResultHistory(
+      id,
     );
   }
 

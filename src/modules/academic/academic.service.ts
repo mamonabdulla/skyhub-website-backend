@@ -30,12 +30,18 @@ import { Student } from '../student/entities/student.entity';
 import {
   AcademicAssessment,
   AcademicAssessmentStatus,
+  AcademicAssessmentType,
 } from './entities/academic-assessment.entity';
 
 import {
   AcademicAssessmentResult,
   AcademicResultStatus,
 } from './entities/academic-assessment-result.entity';
+
+import {
+  CourseFinalResult,
+  CourseFinalResultStatus,
+} from './entities/course-final-result.entity';
 
 import {
   AcademicAssessmentQueryDto,
@@ -162,6 +168,17 @@ export class AcademicService {
       );
     }
   }
+private calculateFinalPassMarks(
+    maxMarks: number,
+  ): number {
+    const maxMarksInCents = Math.round(
+      maxMarks * 100,
+    );
+
+    return (
+      Math.ceil((maxMarksInCents * 40) / 100) / 100
+    );
+  }
 
   private validateMarksConfiguration(
     maxMarks: number,
@@ -185,6 +202,158 @@ export class AcademicService {
         'Pass marks must be between zero and maximum marks',
       );
     }
+  }
+
+  private async generateFinalResults(
+    assessment: AcademicAssessment,
+    actorId: string,
+    manager: EntityManager,
+  ): Promise<void> {
+    if (
+      assessment.type !== AcademicAssessmentType.FINAL ||
+      assessment.status !== AcademicAssessmentStatus.CLOSED
+    ) {
+      return;
+    }
+
+    const finalResultRepository =
+      manager.getRepository(CourseFinalResult);
+
+    const assessmentResults =
+      await manager.getRepository(AcademicAssessmentResult).find({
+        where: {
+          assessment: { id: assessment.id },
+          status: AcademicResultStatus.GRADED,
+        },
+        relations: {
+          enrollment: true,
+        },
+      });
+
+    assessmentResults.sort((a, b) =>
+      a.enrollment.id.localeCompare(b.enrollment.id),
+    );
+
+    const maxMarks = Number(assessment.maxMarks);
+
+    const passMarks =
+      this.calculateFinalPassMarks(maxMarks);
+
+    this.validateMarksConfiguration(
+      maxMarks,
+      passMarks,
+    );
+
+    if (Number(assessment.passMarks) !== passMarks) {
+      throw new ConflictException(
+        'Final assessment must have 40% pass marks',
+      );
+    }
+
+    for (const result of assessmentResults) {
+      if (result.marksObtained === null) {
+        throw new BadRequestException(
+          'Graded final result must contain marks',
+        );
+      }
+
+      const enrollment = await manager
+        .getRepository(CourseEnrollment)
+        .createQueryBuilder('enrollment')
+        .where('enrollment.id = :id', {
+          id: result.enrollment.id,
+        })
+        .setLock('pessimistic_write')
+        .getOne();
+
+      if (!enrollment) {
+        throw new NotFoundException(
+          'Course enrollment not found',
+        );
+      }
+
+      const existing = await finalResultRepository.findOne({
+        where: {
+          assessmentResult: { id: result.id },
+        },
+      });
+
+      if (existing) {
+        continue;
+      }
+
+      const previousResult =
+        await finalResultRepository.findOne({
+          where: {
+            enrollment: { id: enrollment.id },
+          },
+          order: {
+            attemptNumber: 'DESC',
+          },
+        });
+
+      if (
+        previousResult?.status ===
+        CourseFinalResultStatus.PASSED
+      ) {
+        throw new ConflictException(
+          'Student has already passed this course enrollment',
+        );
+      }
+
+      const marksObtained = Number(result.marksObtained);
+
+      if (
+        !Number.isFinite(marksObtained) ||
+        marksObtained < 0 ||
+        marksObtained > maxMarks
+      ) {
+        throw new BadRequestException(
+          'Invalid final examination marks',
+        );
+      }
+
+      const status =
+        marksObtained >= passMarks
+          ? CourseFinalResultStatus.PASSED
+          : CourseFinalResultStatus.FAILED;
+
+      const finalResult =
+        finalResultRepository.create({
+          enrollment,
+          assessmentResult: result,
+
+          attemptNumber:
+            (previousResult?.attemptNumber ?? 0) + 1,
+
+          maxMarks,
+          passMarks,
+          marksObtained,
+          status,
+
+          examDate: assessment.assessmentDate,
+          feedback: result.feedback,
+          finalizedById: actorId,
+        });
+
+      await finalResultRepository.save(finalResult);
+    }
+  }
+
+  private isEligibleForMarksEntry(
+    enrollment: CourseEnrollment,
+    assessment: AcademicAssessment,
+  ): boolean {
+    if (
+      enrollment.status === EnrollmentStatus.ACTIVE
+    ) {
+      return true;
+    }
+
+    return (
+      assessment.type === AcademicAssessmentType.FINAL &&
+      enrollment.status === EnrollmentStatus.COMPLETED
+    );
   }
 
   private percentage(
@@ -355,9 +524,10 @@ export class AcademicService {
 
     const maxMarks = Number(dto.maxMarks);
 
-    const passMarks = Number(
-      dto.passMarks ?? 0,
-    );
+const passMarks =
+  dto.type === AcademicAssessmentType.FINAL
+    ? this.calculateFinalPassMarks(maxMarks)
+    : Number(dto.passMarks ?? 0);
 
     this.validateMarksConfiguration(
       maxMarks,
@@ -497,6 +667,7 @@ export class AcademicService {
   async updateAssessment(
     id: string,
     dto: UpdateAcademicAssessmentDto,
+    actorId: string,
   ) {
     return this.dataSource.transaction(
       async (manager) => {
@@ -578,100 +749,119 @@ export class AcademicService {
             ? Number(assessment.maxMarks)
             : Number(dto.maxMarks);
 
-        const passMarks =
-          dto.passMarks === undefined
-            ? Number(assessment.passMarks)
-            : Number(dto.passMarks);
 
-        this.validateMarksConfiguration(
-          maxMarks,
-          passMarks,
-        );
+const assessmentType =
+  dto.type ?? assessment.type;
 
-        // Do not change marking configuration
-        // after results have been entered.
+const passMarks =
+  assessmentType === AcademicAssessmentType.FINAL
+    ? this.calculateFinalPassMarks(maxMarks)
+    : dto.passMarks === undefined
+      ? Number(assessment.passMarks)
+      : Number(dto.passMarks);
 
-        if (
-          dto.maxMarks !== undefined ||
-          dto.passMarks !== undefined
-        ) {
-          const existingResultCount =
-            await manager.count(
-              AcademicAssessmentResult,
-              {
-                where: {
-                  assessment: { id },
-                },
-              },
-            );
+this.validateMarksConfiguration(
+  maxMarks,
+  passMarks,
+);
 
-          if (existingResultCount > 0) {
-            throw new ConflictException(
-              'Cannot change marks configuration after results have been entered',
-            );
-          }
-        }
+// Do not change marking configuration
+// after results have been entered.
 
-        if (dto.title !== undefined) {
-          const title = dto.title.trim();
-
-          if (title.length < 2) {
-            throw new BadRequestException(
-              'Assessment title is too short',
-            );
-          }
-
-          assessment.title = title;
-        }
-
-        if (dto.type !== undefined) {
-          assessment.type = dto.type;
-        }
-
-        if (
-          dto.description !== undefined
-        ) {
-          assessment.description =
-            dto.description?.trim() || null;
-        }
-
-        if (
-          dto.assessmentDate !== undefined
-        ) {
-          this.validateDate(
-            dto.assessmentDate,
-          );
-
-          assessment.assessmentDate =
-            dto.assessmentDate ?? null;
-        }
-
-        if (
-          dto.maxMarks !== undefined
-        ) {
-          assessment.maxMarks = maxMarks;
-        }
-
-        if (
-          dto.passMarks !== undefined
-        ) {
-          assessment.passMarks = passMarks;
-        }
-
-        if (dto.status !== undefined) {
-          assessment.status = dto.status;
-        }
-
-        await repository.save(assessment);
-
-        return this.assessmentOr404(
-          id,
-          manager,
-        );
+if (
+  dto.maxMarks !== undefined ||
+  dto.passMarks !== undefined ||
+  assessmentType !== assessment.type ||
+  passMarks !== Number(assessment.passMarks)
+) {
+  const existingResultCount =
+    await manager.count(
+      AcademicAssessmentResult,
+      {
+        where: {
+          assessment: { id },
+        },
       },
+    );
+
+  if (existingResultCount > 0) {
+    throw new ConflictException(
+      'Cannot change marks configuration after results have been entered',
+    );
+  }
+}
+
+if (dto.title !== undefined) {
+  const title = dto.title.trim();
+
+  if (title.length < 2) {
+    throw new BadRequestException(
+      'Assessment title is too short',
     );
   }
 
+  assessment.title = title;
+}
+
+if (dto.type !== undefined) {
+  assessment.type = dto.type;
+}
+
+if (
+  dto.description !== undefined
+) {
+  assessment.description =
+    dto.description?.trim() || null;
+}
+
+if (
+  dto.assessmentDate !== undefined
+) {
+  this.validateDate(
+    dto.assessmentDate,
+  );
+
+  assessment.assessmentDate =
+    dto.assessmentDate ?? null;
+}
+
+if (
+  dto.maxMarks !== undefined
+) {
+  assessment.maxMarks = maxMarks;
+}
+
+if (
+  dto.passMarks !== undefined ||
+  assessmentType === AcademicAssessmentType.FINAL
+) {
+  assessment.passMarks = passMarks;
+}
+
+if (dto.status !== undefined) {
+  assessment.status = dto.status;
+}
+
+await repository.save(assessment);
+
+if (
+  assessment.type === AcademicAssessmentType.FINAL &&
+  assessment.status === AcademicAssessmentStatus.CLOSED
+) {
+  await this.generateFinalResults(
+    assessment,
+    actorId,
+    manager,
+  );
+}
+
+return this.assessmentOr404(
+  id,
+  manager,
+);
+      },
+    );
+  }
   // =====================================
   // ASSESSMENT STUDENT ROSTER
   // =====================================
@@ -722,6 +912,73 @@ export class AcademicService {
       ]),
     );
 
+    const passedEnrollmentIds = new Set<string>();
+
+if (
+  assessment.type === AcademicAssessmentType.FINAL &&
+  enrollments.length > 0
+) {
+  const passedResults = await this.dataSource
+    .getRepository(CourseFinalResult)
+    .find({
+      where: {
+        enrollment: {
+          id: In(
+            enrollments.map(
+              (enrollment) => enrollment.id,
+            ),
+          ),
+        },
+        status: CourseFinalResultStatus.PASSED,
+      },
+      relations: {
+        enrollment: true,
+      },
+    });
+
+  for (const result of passedResults) {
+    passedEnrollmentIds.add(
+      result.enrollment.id,
+    );
+  }
+}
+
+const pendingFinalEnrollmentIds = new Set<string>();
+
+if (
+  assessment.type === AcademicAssessmentType.FINAL &&
+  enrollments.length > 0
+) {
+  const pendingResults = await this.results
+    .createQueryBuilder('result')
+    .innerJoinAndSelect(
+      'result.enrollment',
+      'examEnrollment',
+    )
+    .innerJoin('result.assessment', 'exam')
+    .where('examEnrollment.id IN (:...enrollmentIds)', {
+      enrollmentIds: enrollments.map(
+        (enrollment) => enrollment.id,
+      ),
+    })
+    .andWhere('exam.type = :type', {
+      type: AcademicAssessmentType.FINAL,
+    })
+    .andWhere('exam.id != :assessmentId', {
+      assessmentId: assessment.id,
+    })
+    .andWhere('exam.status != :closedStatus', {
+      closedStatus: AcademicAssessmentStatus.CLOSED,
+    })
+    .getMany();
+
+  for (const result of pendingResults) {
+    pendingFinalEnrollmentIds.add(
+      result.enrollment.id,
+    );
+  }
+}
+
     const students = enrollments.map(
       (enrollment) => {
         const result = resultMap.get(
@@ -747,12 +1004,18 @@ export class AcademicService {
               enrollment.student.phone,
           },
 
-          canGrade:
-            assessment.status !==
-              AcademicAssessmentStatus.CLOSED &&
-            (enrollment.status ===
-              EnrollmentStatus.ACTIVE ||
-              !!result),
+canGrade:
+  assessment.status !==
+    AcademicAssessmentStatus.CLOSED &&
+  !passedEnrollmentIds.has(enrollment.id) &&
+  !pendingFinalEnrollmentIds.has(enrollment.id) &&
+  (
+    this.isEligibleForMarksEntry(
+      enrollment,
+      assessment,
+    ) ||
+    !!result
+  ),
 
           result: result
             ? this.formatResult(result)
@@ -917,20 +1180,75 @@ export class AcademicService {
             enrollment.id,
           );
 
-          // New results require an
-          // ACTIVE enrollment.
-          // Existing results can be corrected
-          // until the assessment is CLOSED.
+         // New results require an eligible enrollment.
+// Completed students may take FINAL assessments.
+// Existing results can be corrected
+// until the assessment is CLOSED.
 
-          if (
-            !existing &&
-            enrollment.status !==
-              EnrollmentStatus.ACTIVE
-          ) {
-            throw new BadRequestException(
-              `Student ${enrollment.student.studentId} must have ACTIVE enrollment before marks entry`,
-            );
-          }
+if (
+  !existing &&
+  !this.isEligibleForMarksEntry(
+    enrollment,
+    assessment,
+  )
+) {
+  throw new BadRequestException(
+    `Student ${enrollment.student.studentId} is not eligible for this assessment`,
+  );
+}
+
+if (
+  assessment.type === AcademicAssessmentType.FINAL
+) {
+  await enrollmentRepository
+    .createQueryBuilder('enrollment')
+    .where('enrollment.id = :id', {
+      id: enrollment.id,
+    })
+    .setLock('pessimistic_write')
+    .getOne();
+
+  const passedResult = await manager
+    .getRepository(CourseFinalResult)
+    .findOne({
+      where: {
+        enrollment: {
+          id: enrollment.id,
+        },
+        status: CourseFinalResultStatus.PASSED,
+      },
+    });
+
+  if (passedResult) {
+  throw new ConflictException(
+    `Student ${enrollment.student.studentId} has already passed this course`,
+  );
+}
+
+const pendingFinalResult = await resultRepository
+  .createQueryBuilder('result')
+  .innerJoin('result.assessment', 'exam')
+  .innerJoin('result.enrollment', 'examEnrollment')
+  .where('examEnrollment.id = :enrollmentId', {
+    enrollmentId: enrollment.id,
+  })
+  .andWhere('exam.type = :type', {
+    type: AcademicAssessmentType.FINAL,
+  })
+  .andWhere('exam.id != :assessmentId', {
+    assessmentId: assessment.id,
+  })
+  .andWhere('exam.status != :closedStatus', {
+    closedStatus: AcademicAssessmentStatus.CLOSED,
+  })
+  .getOne();
+
+if (pendingFinalResult) {
+  throw new ConflictException(
+    `Student ${enrollment.student.studentId} already has a pending final examination result`,
+  );
+}
+}
 
           let marksObtained: number | null =
             null;
@@ -1035,6 +1353,115 @@ export class AcademicService {
         await this.getAssessmentRoster(
           assessmentId,
         ),
+    };
+  }
+
+  async getFinalResultHistory(
+    enrollmentId: string,
+  ) {
+    const enrollment =
+      await this.enrollments.findOne({
+        where: {
+          id: enrollmentId,
+        },
+        relations: {
+          student: true,
+          course: true,
+          batch: true,
+        },
+      });
+
+    if (!enrollment) {
+      throw new NotFoundException(
+        'Course enrollment not found',
+      );
+    }
+
+    const results = await this.dataSource
+      .getRepository(CourseFinalResult)
+      .find({
+        where: {
+          enrollment: {
+            id: enrollmentId,
+          },
+        },
+        relations: {
+          assessmentResult: {
+            assessment: true,
+          },
+        },
+        order: {
+          attemptNumber: 'DESC',
+        },
+      });
+
+    const history = results.map((result) => ({
+      id: result.id,
+
+      attemptNumber: result.attemptNumber,
+
+      assessmentId:
+        result.assessmentResult.assessment.id,
+
+      assessmentTitle:
+        result.assessmentResult.assessment.title,
+
+      maxMarks: result.maxMarks,
+
+      passMarks: result.passMarks,
+
+      marksObtained: result.marksObtained,
+
+      percentage: this.percentage(
+        result.marksObtained,
+        result.maxMarks,
+      ),
+
+      status: result.status,
+
+      examDate: result.examDate,
+
+      feedback: result.feedback,
+
+      finalizedById: result.finalizedById,
+
+      finalizedAt: result.finalizedAt,
+    }));
+
+    const currentResult = history[0] ?? null;
+
+    return {
+      enrollmentId: enrollment.id,
+
+      enrollmentStatus: enrollment.status,
+
+      completedOn: enrollment.completedOn,
+
+      student: {
+        id: enrollment.student.id,
+        studentId: enrollment.student.studentId,
+        fullName: enrollment.student.fullName,
+      },
+
+      course: {
+        id: enrollment.course.id,
+        name: enrollment.course.name,
+        code: enrollment.course.code,
+      },
+
+      batch: {
+        id: enrollment.batch.id,
+        batchCode: enrollment.batch.batchCode,
+      },
+
+      finalResultStatus:
+        currentResult?.status ?? 'NOT_EVALUATED',
+
+      totalAttempts: history.length,
+
+      currentResult,
+
+      history,
     };
   }
 
