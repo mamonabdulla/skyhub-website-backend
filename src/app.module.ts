@@ -35,6 +35,8 @@ import { FinanceModule } from './modules/finance/finance.module';
 
 import { DashboardModule } from './modules/dashboard/dashboard.module';
 
+import { StudentLifecycleModule } from './modules/student-lifecycle/student-lifecycle.module';
+
 @Module({
   imports: [
     ConfigModule.forRoot({
@@ -110,6 +112,8 @@ import { DashboardModule } from './modules/dashboard/dashboard.module';
     FinanceModule,
 
     DashboardModule,
+
+    StudentLifecycleModule,
   ],
 
   providers: [
