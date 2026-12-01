@@ -37,6 +37,8 @@ import { DashboardModule } from './modules/dashboard/dashboard.module';
 
 import { StudentLifecycleModule } from './modules/student-lifecycle/student-lifecycle.module';
 
+import { StudentProfileModule } from './modules/student-profile/student-profile.module';
+
 @Module({
   imports: [
     ConfigModule.forRoot({
@@ -114,6 +116,8 @@ import { StudentLifecycleModule } from './modules/student-lifecycle/student-life
     DashboardModule,
 
     StudentLifecycleModule,
+
+    StudentProfileModule,
   ],
 
   providers: [
