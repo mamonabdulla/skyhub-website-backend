@@ -39,6 +39,8 @@ import { StudentLifecycleModule } from './modules/student-lifecycle/student-life
 
 import { StudentProfileModule } from './modules/student-profile/student-profile.module';
 
+import { StudentImportModule } from './modules/student-import/student-import.module';
+
 @Module({
   imports: [
     ConfigModule.forRoot({
@@ -118,6 +120,8 @@ import { StudentProfileModule } from './modules/student-profile/student-profile.
     StudentLifecycleModule,
 
     StudentProfileModule,
+
+    StudentImportModule,
   ],
 
   providers: [

@@ -7,6 +7,7 @@ export function validateEnvironment(config: Record<string, unknown>) {
     'DATABASE_NAME',
     'JWT_SECRET',
     'JWT_EXPIRES_IN',
+    'STUDENT_IMPORT_SIGNING_SECRET',
   ];
 
   // ========================================
@@ -130,6 +131,42 @@ export function validateEnvironment(config: Record<string, unknown>) {
   ) {
     throw new Error(
       'JWT_EXPIRES_IN must be a duration such as 15m or 1h',
+    );
+  }
+
+  // ========================================
+  // STUDENT IMPORT SECURITY CONFIGURATION
+  // ========================================
+
+  const studentImportSecret = String(
+    config.STUDENT_IMPORT_SIGNING_SECRET,
+  );
+
+  if (
+    Buffer.byteLength(
+      studentImportSecret,
+      'utf8',
+    ) < 32
+  ) {
+    throw new Error(
+      'STUDENT_IMPORT_SIGNING_SECRET must contain at least 32 bytes',
+    );
+  }
+
+  if (
+    /\s/.test(studentImportSecret)
+  ) {
+    throw new Error(
+      'STUDENT_IMPORT_SIGNING_SECRET must not contain whitespace',
+    );
+  }
+
+  if (
+    studentImportSecret ===
+    String(config.JWT_SECRET)
+  ) {
+    throw new Error(
+      'STUDENT_IMPORT_SIGNING_SECRET must be different from JWT_SECRET',
     );
   }
 
