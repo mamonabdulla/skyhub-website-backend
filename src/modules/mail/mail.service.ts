@@ -11,7 +11,15 @@ export class MailService {
     private readonly configService: ConfigService,
   ) {}
 
-  private getFrontendLink(path: string, token: string): string {
+  // ========================================
+  // GENERATE FRONTEND AUTH LINK
+  // ========================================
+
+  private getFrontendLink(
+    path: string,
+    token: string,
+    useFragment = false,
+  ): string {
     const baseUrl =
       this.configService.get<string>('AUTH_FRONTEND_URL') ||
       'http://localhost:3001';
@@ -21,7 +29,15 @@ export class MailService {
       `${baseUrl.replace(/\/$/, '')}/`,
     );
 
-    url.searchParams.set('token', token);
+    if (useFragment) {
+      // Keep reset tokens out of HTTP request URLs.
+      url.hash = new URLSearchParams({
+        token,
+      }).toString();
+    } else {
+      // Preserve existing email verification behavior.
+      url.searchParams.set('token', token);
+    }
 
     return url.toString();
   }
@@ -149,34 +165,154 @@ export class MailService {
     email: string,
     token: string,
   ) {
+    // Use a URL fragment instead of a query parameter.
     const resetUrl = this.getFrontendLink(
-      '/reset-password',
+      '/admin/reset-password',
       token,
+      true,
     );
+
+    const safeResetUrl = resetUrl
+      .replace(/&/g, '&amp;')
+      .replace(/"/g, '&quot;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;');
 
     await this.sendEmail(
       email,
-      'Reset Your Password',
+      'Reset Your Password | SkyHub Aviation Academy',
       `
-        <h2>Password Reset Request</h2>
+        <div style="
+          margin: 0;
+          padding: 32px 16px;
+          background-color: #f3f7fc;
+          font-family: Arial, sans-serif;
+        ">
 
-        <p>We received a request to reset your password.</p>
+          <div style="
+            max-width: 560px;
+            margin: 0 auto;
+            background-color: #ffffff;
+            border-radius: 16px;
+            overflow: hidden;
+            border: 1px solid #e2e8f0;
+          ">
 
-        <p>Click below to choose a new password:</p>
+            <div style="
+              padding: 30px 24px;
+              background-color: #0b3977;
+              text-align: center;
+              color: #ffffff;
+            ">
+              <h2 style="
+                margin: 0;
+                font-size: 23px;
+              ">
+                SkyHub Aviation Academy
+              </h2>
 
-        <a href="${resetUrl.replace(/&/g, '&amp;')}">
-          Reset Password
-        </a>
+              <p style="
+                margin: 10px 0 0;
+                color: #c7d9f0;
+                font-size: 13px;
+                letter-spacing: 1px;
+              ">
+                ADMIN PORTAL SECURITY
+              </p>
+            </div>
 
-        <p>Or use this reset token:</p>
-        <p><strong>${token}</strong></p>
+            <div style="
+              padding: 32px 28px;
+              color: #243a55;
+              font-size: 14px;
+              line-height: 1.8;
+            ">
 
-        <p>This token will expire in 15 minutes.</p>
+              <h2 style="
+                margin-top: 0;
+                color: #112745;
+                font-size: 24px;
+              ">
+                Reset Your Password
+              </h2>
 
-        <p>
-          If you did not request this password reset,
-          you can ignore this email.
-        </p>
+              <p>Hello,</p>
+
+              <p>
+                We received a request to reset the password
+                for your SkyHub Academy Admin Portal account.
+              </p>
+
+              <p>
+                Click the button below to create a new,
+                secure password.
+              </p>
+
+              <div style="
+                text-align: center;
+                margin: 30px 0;
+              ">
+                <a
+                  href="${safeResetUrl}"
+                  style="
+                    display: inline-block;
+                    padding: 14px 30px;
+                    background-color: #155fc9;
+                    color: #ffffff;
+                    font-size: 14px;
+                    font-weight: bold;
+                    text-decoration: none;
+                    border-radius: 8px;
+                  "
+                >
+                  Reset Password
+                </a>
+              </div>
+
+              <div style="
+                padding: 14px 16px;
+                background-color: #fff5e5;
+                border-radius: 8px;
+                color: #925a12;
+                font-size: 13px;
+              ">
+                <strong>Security Notice:</strong>
+                This password reset link expires in
+                15 minutes and can only be used once.
+              </div>
+
+              <p style="margin-top: 24px;">
+                If you did not request a password reset,
+                you can safely ignore this email.
+                Your current password will remain unchanged.
+              </p>
+
+              <p>
+                Regards,<br />
+                <strong>SkyHub Aviation Academy</strong><br />
+                Administration Team
+              </p>
+
+            </div>
+
+            <div style="
+              padding: 20px;
+              border-top: 1px solid #e2e8f0;
+              background-color: #f8fafc;
+              text-align: center;
+              color: #64748b;
+              font-size: 11px;
+            ">
+              This is an automated security email.
+              Please do not reply.
+              <br /><br />
+              &copy; SkyHub Aviation Academy.
+              All rights reserved.
+            </div>
+
+          </div>
+
+        </div>
       `,
     );
   }

@@ -1,4 +1,3 @@
-
 import {
   BadRequestException,
   Body,
@@ -16,7 +15,11 @@ import {
 } from '@nestjs/common';
 
 import { ApiBearerAuth } from '@nestjs/swagger';
-import { ThrottlerGuard } from '@nestjs/throttler';
+import {
+  Throttle,
+  ThrottlerGuard,
+} from '@nestjs/throttler';
+
 import { ConfigService } from '@nestjs/config';
 import type { Request, Response } from 'express';
 import { timingSafeEqual } from 'crypto';
@@ -51,7 +54,10 @@ export class AuthController {
     private readonly configService: ConfigService,
   ) {}
 
+  // ========================================
   // REFRESH TOKEN COOKIE CONFIGURATION
+  // ========================================
+
   private getRefreshCookieOptions() {
     const isProduction =
       this.configService.get<string>('NODE_ENV') ===
@@ -77,7 +83,10 @@ export class AuthController {
     );
   }
 
-  // CHECK REQUEST ORIGIN FOR COOKIE-BASED AUTH ACTIONS
+  // ========================================
+  // CHECK REQUEST ORIGIN
+  // ========================================
+
   private assertTrustedOrigin(req: Request) {
     const origin = req.headers.origin;
 
@@ -100,7 +109,10 @@ export class AuthController {
     }
   }
 
-  // READ TOKEN FROM COOKIE OR LEGACY REQUEST BODY
+  // ========================================
+  // READ REFRESH TOKEN
+  // ========================================
+
   private getRefreshToken(
     req: Request,
     body?: Partial<RefreshTokenDto | LogoutDto>,
@@ -128,7 +140,10 @@ export class AuthController {
     return token;
   }
 
+  // ========================================
   // VERIFY INTERNAL SERVER-TO-SERVER REQUEST
+  // ========================================
+
   private assertInternalRequest(req: Request) {
     const configuredSecret =
       this.configService.get<string>(
@@ -161,7 +176,10 @@ export class AuthController {
     }
   }
 
+  // ========================================
   // REGISTER - SUPER_ADMIN ONLY
+  // ========================================
+
   @ApiBearerAuth()
   @Roles(SystemRole.SUPER_ADMIN)
   @Post('register')
@@ -171,7 +189,10 @@ export class AuthController {
     return this.authService.register(registerDto);
   }
 
+  // ========================================
   // VERIFY EMAIL
+  // ========================================
+
   @Public()
   @Get('verify-email')
   verifyEmail(
@@ -180,7 +201,10 @@ export class AuthController {
     return this.authService.verifyEmail(token);
   }
 
+  // ========================================
   // RESEND VERIFICATION
+  // ========================================
+
   @Public()
   @Post('resend-verification')
   resendVerification(
@@ -189,8 +213,19 @@ export class AuthController {
     return this.authService.resendVerificationEmail(email);
   }
 
-  // FORGOT PASSWORD
+  // ========================================
+  // FORGOT PASSWORD WITH RATE LIMITING
+  // Maximum 3 requests within 15 minutes
+  // ========================================
+
   @Public()
+  @UseGuards(ThrottlerGuard)
+  @Throttle({
+    default: {
+      limit: 3,
+      ttl: 15 * 60 * 1000,
+    },
+  })
   @Post('forgot-password')
   forgotPassword(
     @Body() forgotPasswordDto: ForgotPasswordDto,
@@ -200,8 +235,19 @@ export class AuthController {
     );
   }
 
-  // RESET PASSWORD
+  // ========================================
+  // RESET PASSWORD WITH RATE LIMITING
+  // Maximum 5 requests within 15 minutes
+  // ========================================
+
   @Public()
+  @UseGuards(ThrottlerGuard)
+  @Throttle({
+    default: {
+      limit: 5,
+      ttl: 15 * 60 * 1000,
+    },
+  })
   @Post('reset-password')
   resetPassword(
     @Body() resetPasswordDto: ResetPasswordDto,
@@ -211,7 +257,10 @@ export class AuthController {
     );
   }
 
+  // ========================================
   // CHANGE PASSWORD (PROTECTED)
+  // ========================================
+
   @ApiBearerAuth()
   @Post('change-password')
   changePassword(
@@ -224,7 +273,11 @@ export class AuthController {
     );
   }
 
-  // LOGIN WITH SESSION TRACKING AND RATE LIMITING
+  // ========================================
+  // LOGIN WITH SESSION TRACKING
+  // AND RATE LIMITING
+  // ========================================
+
   @Public()
   @UseGuards(ThrottlerGuard)
   @Post('login')
@@ -263,7 +316,11 @@ export class AuthController {
     };
   }
 
-  // REFRESH ACCESS TOKEN AND ROTATE REFRESH COOKIE
+  // ========================================
+  // REFRESH ACCESS TOKEN
+  // AND ROTATE REFRESH COOKIE
+  // ========================================
+
   @Public()
   @Post('refresh')
   async refresh(
@@ -295,8 +352,11 @@ export class AuthController {
     };
   }
 
+  // ========================================
   // READ-ONLY ADMIN SESSION VALIDATION
   // INTERNAL SERVER-TO-SERVER ENDPOINT
+  // ========================================
+
   @Public()
   @Post('admin-session/validate')
   async validateAdminSession(
@@ -327,7 +387,10 @@ export class AuthController {
     };
   }
 
+  // ========================================
   // LOGOUT AND CLEAR REFRESH COOKIE
+  // ========================================
+
   @Public()
   @Post('logout')
   async logout(
@@ -352,7 +415,10 @@ export class AuthController {
     return result;
   }
 
+  // ========================================
   // LOGOUT FROM ALL DEVICES (PROTECTED)
+  // ========================================
+
   @ApiBearerAuth()
   @Post('logout-all')
   async logoutAll(
@@ -370,7 +436,10 @@ export class AuthController {
     return result;
   }
 
+  // ========================================
   // CURRENT USER SESSION
+  // ========================================
+
   @ApiBearerAuth()
   @Get('session')
   session(
@@ -383,7 +452,10 @@ export class AuthController {
     };
   }
 
+  // ========================================
   // GET ALL ACTIVE SESSIONS (PROTECTED)
+  // ========================================
+
   @ApiBearerAuth()
   @Get('sessions')
   getActiveSessions(
@@ -394,7 +466,10 @@ export class AuthController {
     );
   }
 
+  // ========================================
   // REVOKE SPECIFIC SESSION (PROTECTED)
+  // ========================================
+
   @ApiBearerAuth()
   @Delete('sessions/:id')
   revokeSession(
@@ -407,7 +482,10 @@ export class AuthController {
     );
   }
 
+  // ========================================
   // PROFILE
+  // ========================================
+
   @ApiBearerAuth()
   @Get('profile')
   profile() {
