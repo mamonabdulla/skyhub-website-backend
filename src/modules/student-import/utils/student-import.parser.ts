@@ -8,6 +8,7 @@ import {
   STUDENT_IMPORT_CONFIG,
   STUDENT_IMPORT_HEADERS,
   STUDENT_IMPORT_ERROR_CODES,
+  STUDENT_IMPORT_COLUMNS,
 } from './student-import.constants';
 
 import {
@@ -411,6 +412,20 @@ function readCell(
         .join('')
         .trim() || null
     );
+  }
+
+    // =====================================
+  // HANDLE EMAIL HYPERLINK VALUE
+  // =====================================
+
+  if (
+    field === STUDENT_IMPORT_COLUMNS.EMAIL &&
+    typeof value === 'object' &&
+    'hyperlink' in value &&
+    'text' in value &&
+    typeof value.text === 'string'
+  ) {
+    return value.text.trim() || null;
   }
 
   // =====================================
