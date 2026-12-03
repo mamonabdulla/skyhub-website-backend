@@ -41,6 +41,16 @@ import {
 } from './student-import-enrollment.validator';
 
 // =====================================
+// REQUIRED STUDENT FIELDS
+// =====================================
+
+const REQUIRED_STUDENT_FIELDS = new Set<string>([
+  STUDENT_IMPORT_COLUMNS.FULL_NAME,
+  STUDENT_IMPORT_COLUMNS.PHONE,
+  STUDENT_IMPORT_COLUMNS.PRESENT_ADDRESS,
+]);
+
+// =====================================
 // CURRENT ENROLLMENT STATUSES
 // =====================================
 
@@ -58,7 +68,7 @@ export function validateStudentImportRow(
   row: RawStudentImportRow,
 ): ValidatedStudentImportRow {
   // =====================================
-  // RUN ALL INDIVIDUAL VALIDATORS
+  // RUN EXISTING VALIDATORS
   // =====================================
 
   const personalResult =
@@ -74,15 +84,10 @@ export function validateStudentImportRow(
     validateStudentEnrollmentData(row);
 
   // =====================================
-  // COMBINE VALIDATION ISSUES
+  // ERRORS AND WARNINGS
   // =====================================
 
-  const errors: StudentImportIssue[] = [
-    ...personalResult.errors,
-    ...admissionResult.errors,
-    ...educationResult.errors,
-    ...enrollmentResult.errors,
-  ];
+  const errors: StudentImportIssue[] = [];
 
   const warnings: StudentImportIssue[] = [
     ...personalResult.warnings,
@@ -92,23 +97,7 @@ export function validateStudentImportRow(
   ];
 
   // =====================================
-  // NORMALIZED ROW DATA
-  // =====================================
-
-  const student =
-    personalResult.student;
-
-  const admission =
-    admissionResult.admission;
-
-  const educations =
-    educationResult.educations;
-
-  const enrollments =
-    enrollmentResult.enrollments;
-
-  // =====================================
-  // ADD RELATIONSHIP VALIDATION ERROR
+  // ADD REQUIRED FIELD ERROR
   // =====================================
 
   const addError = (
@@ -125,7 +114,7 @@ export function validateStudentImportRow(
   };
 
   // =====================================
-  // ADD RELATIONSHIP VALIDATION WARNING
+  // ADD NON-BLOCKING WARNING
   // =====================================
 
   const addWarning = (
@@ -142,161 +131,337 @@ export function validateStudentImportRow(
   };
 
   // =====================================
-  // CHECK CURRENT ENROLLMENT
+  // HANDLE PERSONAL DATA VALIDATION
   // =====================================
 
-  const hasCurrentEnrollment =
-    enrollments.some(
-      (enrollment) =>
-        CURRENT_ENROLLMENT_STATUSES.includes(
-          enrollment.status,
-        ),
-    );
+  for (const issue of personalResult.errors) {
+    const isRequiredField =
+      REQUIRED_STUDENT_FIELDS.has(issue.field);
+
+    const isSecurityError =
+      issue.code ===
+        STUDENT_IMPORT_ERROR_CODES.UNSUPPORTED_FORMULA ||
+      issue.message.includes(
+        'Merged cells are not allowed',
+      );
+
+    if (isRequiredField || isSecurityError) {
+      errors.push(issue);
+
+      continue;
+    }
+
+    // Optional personal data must not
+    // prevent the student from being imported.
+
+    warnings.push({
+      ...issue,
+
+      message:
+        `${issue.message}. Optional field could not be imported normally.`,
+    });
+  }
 
   // =====================================
-  // INACTIVE STUDENT VALIDATION
+  // CONVERT OPTIONAL DATA ERRORS
+  // INTO NON-BLOCKING WARNINGS
+  // =====================================
+
+  for (const issue of admissionResult.errors) {
+    warnings.push({
+      ...issue,
+
+      message:
+        `${issue.message}. Admission data skipped.`,
+    });
+  }
+
+  for (const issue of educationResult.errors) {
+    warnings.push({
+      ...issue,
+
+      message:
+        `${issue.message}. Education data skipped.`,
+    });
+  }
+
+  for (const issue of enrollmentResult.errors) {
+    warnings.push({
+      ...issue,
+
+      message:
+        `${issue.message}. Enrollment data skipped.`,
+    });
+  }
+
+  // =====================================
+  // NORMALIZED STUDENT DATA
+  // =====================================
+
+  const student = {
+    ...personalResult.student,
+  };
+
+  // =====================================
+  // REQUIRE STUDENT FULL NAME
   // =====================================
 
   if (
-    !student.isActive &&
-    hasCurrentEnrollment
+    !student.fullName.trim() &&
+    !errors.some(
+      (issue) =>
+        issue.field ===
+        STUDENT_IMPORT_COLUMNS.FULL_NAME,
+    )
   ) {
     addError(
-      STUDENT_IMPORT_COLUMNS.STUDENT_STATUS,
-      'INACTIVE_STUDENT_ENROLLMENT',
-      'An inactive student cannot have a current course enrollment',
+      STUDENT_IMPORT_COLUMNS.FULL_NAME,
+
+      STUDENT_IMPORT_ERROR_CODES.REQUIRED_FIELD,
+
+      'Full name is required',
     );
   }
 
   // =====================================
-  // ADMISSION RELATIONSHIP VALIDATION
+  // REQUIRE STUDENT PHONE
+  // =====================================
+
+  if (
+    !student.phone.trim() &&
+    !errors.some(
+      (issue) =>
+        issue.field ===
+        STUDENT_IMPORT_COLUMNS.PHONE,
+    )
+  ) {
+    addError(
+      STUDENT_IMPORT_COLUMNS.PHONE,
+
+      STUDENT_IMPORT_ERROR_CODES.REQUIRED_FIELD,
+
+      'Phone number is required',
+    );
+  }
+
+  // =====================================
+  // REQUIRE PRESENT ADDRESS
+  // =====================================
+
+  if (
+    !student.presentAddress?.trim() &&
+    !errors.some(
+      (issue) =>
+        issue.field ===
+        STUDENT_IMPORT_COLUMNS.PRESENT_ADDRESS,
+    )
+  ) {
+    addError(
+      STUDENT_IMPORT_COLUMNS.PRESENT_ADDRESS,
+
+      STUDENT_IMPORT_ERROR_CODES.REQUIRED_FIELD,
+
+      'Present address is required',
+    );
+  }
+
+  // =====================================
+  // KEEP ONLY VALID OPTIONAL DATA
+  // =====================================
+
+  let admission =
+    admissionResult.errors.length === 0
+      ? admissionResult.admission
+      : null;
+
+  let educations =
+    educationResult.errors.length === 0
+      ? [...educationResult.educations]
+      : [];
+
+  let enrollments =
+    enrollmentResult.errors.length === 0
+      ? [...enrollmentResult.enrollments]
+      : [];
+
+  // =====================================
+  // INACTIVE STUDENT ENROLLMENTS
+  // =====================================
+
+  if (!student.isActive) {
+    enrollments = enrollments.filter(
+      (enrollment) => {
+        const isCurrent =
+          CURRENT_ENROLLMENT_STATUSES.includes(
+            enrollment.status,
+          );
+
+        if (isCurrent) {
+          addWarning(
+            STUDENT_IMPORT_COLUMNS.STUDENT_STATUS,
+
+            'INACTIVE_STUDENT_ENROLLMENT',
+
+            'Current enrollment skipped because the student is inactive',
+          );
+
+          return false;
+        }
+
+        return true;
+      },
+    );
+  }
+
+  // =====================================
+  // VALIDATE OPTIONAL ENROLLMENT DATES
+  // =====================================
+
+  enrollments = enrollments.filter(
+    (enrollment) => {
+      const enrollmentField =
+        `Enrollment (${enrollment.courseCode} / ${enrollment.batchCode})`;
+
+      if (
+        student.dateOfBirth &&
+        enrollment.enrolledOn <
+          student.dateOfBirth
+      ) {
+        addWarning(
+          enrollmentField,
+
+          STUDENT_IMPORT_ERROR_CODES.INVALID_DATE,
+
+          'Enrollment skipped because its date precedes the student date of birth',
+        );
+
+        return false;
+      }
+
+      return true;
+    },
+  );
+
+  // =====================================
+  // VALIDATE OPTIONAL ADMISSION DATA
   // =====================================
 
   if (admission) {
-    const hasEnrollment =
-      enrollments.length > 0;
-
     const isApprovedOrEnrolled =
       admission.status ===
         AdmissionStatus.APPROVED ||
       admission.status ===
         AdmissionStatus.ENROLLED;
 
-    // ENROLLED status requires
-    // actual enrollment information.
-
-    if (
-      admission.status ===
-        AdmissionStatus.ENROLLED &&
-      !hasEnrollment
-    ) {
-      addError(
-        ADMISSION_IMPORT_COLUMNS.STATUS,
-        STUDENT_IMPORT_ERROR_CODES.INVALID_ADMISSION_STATUS,
-        'An enrolled admission must include at least one valid course enrollment',
-      );
-    }
-
-    // Do not link unapproved or rejected
-    // admission records to an imported student.
-
     if (!isApprovedOrEnrolled) {
-      addError(
-        ADMISSION_IMPORT_COLUMNS.STATUS,
-        STUDENT_IMPORT_ERROR_CODES.INVALID_ADMISSION_STATUS,
-        'Student import supports linked admissions with APPROVED or ENROLLED status only',
-      );
-    }
-
-    // Preserve historical admission status.
-    // Do not automatically change APPROVED
-    // into ENROLLED.
-
-    if (
-      admission.status ===
-        AdmissionStatus.APPROVED &&
-      hasEnrollment
-    ) {
       addWarning(
         ADMISSION_IMPORT_COLUMNS.STATUS,
-        'APPROVED_WITH_ENROLLMENT',
-        'Admission is approved and course enrollment information is present. Verify the historical admission status.',
-      );
-    }
 
-    // =====================================
-    // CHECK HISTORICAL ADMISSION DATES
-    // =====================================
+        STUDENT_IMPORT_ERROR_CODES.INVALID_ADMISSION_STATUS,
 
-    if (
-      student.dateOfBirth &&
-      admission.submittedAt &&
-      admission.submittedAt <
-        student.dateOfBirth
-    ) {
-      addError(
-        ADMISSION_IMPORT_COLUMNS.SUBMITTED_DATE,
-        STUDENT_IMPORT_ERROR_CODES.INVALID_DATE,
-        'Admission submission date cannot precede date of birth',
+        'Unsupported admission status. Admission data skipped.',
       );
-    }
 
-    if (
-      student.dateOfBirth &&
-      admission.approvedAt &&
-      admission.approvedAt <
-        student.dateOfBirth
-    ) {
-      addError(
-        ADMISSION_IMPORT_COLUMNS.APPROVAL_DATE,
-        STUDENT_IMPORT_ERROR_CODES.INVALID_DATE,
-        'Admission approval date cannot precede date of birth',
-      );
+      admission = null;
     }
   }
 
   // =====================================
-  // ENROLLMENT RELATIONSHIP VALIDATION
+  // ENROLLED ADMISSION WITHOUT COURSE
+  // =====================================
+
+  if (
+    admission &&
+    admission.status ===
+      AdmissionStatus.ENROLLED &&
+    enrollments.length === 0
+  ) {
+    addWarning(
+      ADMISSION_IMPORT_COLUMNS.STATUS,
+
+      STUDENT_IMPORT_ERROR_CODES.INVALID_ADMISSION_STATUS,
+
+      'Admission skipped because no valid enrollment information is available',
+    );
+
+    admission = null;
+  }
+
+  // =====================================
+  // CHECK OPTIONAL ADMISSION DATES
+  // =====================================
+
+  if (
+    admission &&
+    student.dateOfBirth
+  ) {
+    const invalidSubmittedDate =
+      admission.submittedAt &&
+      admission.submittedAt <
+        student.dateOfBirth;
+
+    const invalidApprovedDate =
+      admission.approvedAt &&
+      admission.approvedAt <
+        student.dateOfBirth;
+
+    if (
+      invalidSubmittedDate ||
+      invalidApprovedDate
+    ) {
+      addWarning(
+        ADMISSION_IMPORT_COLUMNS.SUBMITTED_DATE,
+
+        STUDENT_IMPORT_ERROR_CODES.INVALID_DATE,
+
+        'Admission skipped because its historical dates are invalid',
+      );
+
+      admission = null;
+    }
+  }
+
+  // =====================================
+  // APPROVED ADMISSION WITH ENROLLMENT
+  // =====================================
+
+  if (
+    admission &&
+    admission.status ===
+      AdmissionStatus.APPROVED &&
+    enrollments.length > 0
+  ) {
+    addWarning(
+      ADMISSION_IMPORT_COLUMNS.STATUS,
+
+      'APPROVED_WITH_ENROLLMENT',
+
+      'Admission is approved and course enrollment information is present. Verify the historical admission status.',
+    );
+  }
+
+  // =====================================
+  // CHECK ENROLLMENT RELATIONSHIP
   // =====================================
 
   for (const enrollment of enrollments) {
-    const enrollmentField =
-      `Enrollment (${enrollment.courseCode} / ${enrollment.batchCode})`;
-
-    // Enrollment cannot precede
-    // the student's date of birth.
-
-    if (
-      student.dateOfBirth &&
-      enrollment.enrolledOn <
-        student.dateOfBirth
-    ) {
-      addError(
-        enrollmentField,
-        STUDENT_IMPORT_ERROR_CODES.INVALID_DATE,
-        'Enrollment date cannot precede date of birth',
-      );
-    }
-
-    // Historical admission may represent
-    // a different course or admission period.
-    // Therefore, warn instead of rejecting.
-
     if (
       admission?.approvedAt &&
       enrollment.enrolledOn <
         admission.approvedAt
     ) {
       addWarning(
-        enrollmentField,
+        `Enrollment (${enrollment.courseCode} / ${enrollment.batchCode})`,
+
         'ENROLLMENT_BEFORE_ADMISSION_APPROVAL',
-        'Enrollment date precedes the recorded admission approval date. Verify the historical dates.',
+
+        'Enrollment date precedes admission approval. Verify the historical dates.',
       );
     }
   }
 
   // =====================================
-  // EDUCATION RELATIONSHIP VALIDATION
+  // VALIDATE OPTIONAL EDUCATION DATA
   // =====================================
 
   if (student.dateOfBirth) {
@@ -304,19 +469,27 @@ export function validateStudentImportRow(
       student.dateOfBirth.slice(0, 4),
     );
 
-    for (const education of educations) {
-      if (
-        education.passingYear &&
-        Number(education.passingYear) <
-          birthYear
-      ) {
-        addError(
-          `Education (${education.qualification})`,
-          STUDENT_IMPORT_ERROR_CODES.INVALID_DATE,
-          'Passing year cannot precede the student birth year',
-        );
-      }
-    }
+    educations = educations.filter(
+      (education) => {
+        if (
+          education.passingYear &&
+          Number(education.passingYear) <
+            birthYear
+        ) {
+          addWarning(
+            `Education (${education.qualification})`,
+
+            STUDENT_IMPORT_ERROR_CODES.INVALID_DATE,
+
+            'Education record skipped because its passing year is invalid',
+          );
+
+          return false;
+        }
+
+        return true;
+      },
+    );
   }
 
   // =====================================

@@ -178,26 +178,29 @@ export function detectFileStudentDuplicates(
     }
 
     if (email) {
-      const matchingRows =
-        emailMap.get(email) ?? [];
+  const matchingRows =
+    emailMap.get(email) ?? [];
 
-      if (matchingRows.length > 1) {
-        duplicateRowNumbers.add(
-          row.rowNumber,
-        );
+  if (matchingRows.length > 1) {
+    row.warnings.push({
+      rowNumber: row.rowNumber,
 
-        addDuplicateIssue(
-          row,
+      field: STUDENT_IMPORT_COLUMNS.EMAIL,
 
-          STUDENT_IMPORT_COLUMNS.EMAIL,
+      code:
+        STUDENT_IMPORT_ERROR_CODES
+          .DUPLICATE_IN_FILE,
 
-          STUDENT_IMPORT_ERROR_CODES
-            .DUPLICATE_IN_FILE,
+      message:
+        'Duplicate email found in Excel. Email skipped.',
+    });
 
-          `The same email address appears in Excel rows: ${matchingRows.join(', ')}`,
-        );
-      }
-    }
+    row.student = {
+      ...row.student,
+      email: null,
+    };
+  }
+}
   }
 
   return duplicateRowNumbers;
@@ -393,26 +396,29 @@ export async function detectDatabaseStudentDuplicates(
     }
 
     if (email) {
-      const matches =
-        emailMap.get(email) ?? [];
+  const matches =
+    emailMap.get(email) ?? [];
 
-      if (matches.length > 0) {
-        duplicateRowNumbers.add(
-          row.rowNumber,
-        );
+  if (matches.length > 0) {
+    row.warnings.push({
+      rowNumber: row.rowNumber,
 
-        addDuplicateIssue(
-          row,
+      field: STUDENT_IMPORT_COLUMNS.EMAIL,
 
-          STUDENT_IMPORT_COLUMNS.EMAIL,
+      code:
+        STUDENT_IMPORT_ERROR_CODES
+          .DUPLICATE_EMAIL,
 
-          STUDENT_IMPORT_ERROR_CODES
-            .DUPLICATE_EMAIL,
+      message:
+        'Email already exists in the database. Email skipped.',
+    });
 
-          'A student profile with this email address already exists',
-        );
-      }
-    }
+    row.student = {
+      ...row.student,
+      email: null,
+    };
+  }
+}
   }
 
   return duplicateRowNumbers;

@@ -1,6 +1,10 @@
 import { EntityManager } from 'typeorm';
 
 import {
+  AdmissionStatus,
+} from '../../admission/entities/admission-application.entity';
+
+import {
   AcademyCourse,
   CourseStatus,
 } from '../../course/entities/course.entity';
@@ -307,21 +311,22 @@ export async function validateStudentImportCourses(
     // ADD DATABASE VALIDATION ERROR
     // =====================================
 
-    const addError = (
-      field: string,
-      code: string,
-      message: string,
-    ): void => {
-      row.errors.push({
-        rowNumber: row.rowNumber,
+    let enrollmentErrorCount = 0;
 
-        field,
+const addError = (
+  field: string,
+  code: string,
+  message: string,
+): void => {
+  enrollmentErrorCount++;
 
-        code,
-
-        message,
-      });
-    };
+  row.warnings.push({
+    rowNumber: row.rowNumber,
+    field,
+    code,
+    message: `${message}. Enrollment skipped.`,
+  });
+};
 
     // =====================================
     // ADD DATABASE VALIDATION WARNING
@@ -354,7 +359,7 @@ export async function validateStudentImportCourses(
         `Enrollment (${enrollment.courseCode} / ${enrollment.batchCode})`;
 
       const previousErrorCount =
-        row.errors.length;
+  enrollmentErrorCount;
 
       // =====================================
       // CHECK COURSE EXISTS
@@ -604,11 +609,11 @@ export async function validateStudentImportCourses(
       // =====================================
 
       if (
-        row.errors.length >
-        previousErrorCount
-      ) {
-        continue;
-      }
+  enrollmentErrorCount >
+  previousErrorCount
+) {
+  continue;
+}
 
       // =====================================
       // VALIDATE AVAILABLE BATCH CAPACITY
@@ -668,15 +673,49 @@ export async function validateStudentImportCourses(
     }
 
     // =====================================
-    // REJECT ENTIRE INVALID STUDENT ROW
-    // =====================================
+// RETAIN ONLY VALID ENROLLMENTS
+// =====================================
 
-    if (row.errors.length > 0) {
-      row.status =
-        StudentImportRowStatus.INVALID;
+row.enrollments = resolved.map(
+  (item) => item.data,
+);
 
-      continue;
-    }
+// =====================================
+// SKIP ADMISSION WITHOUT VALID ENROLLMENT
+// =====================================
+
+if (
+  row.admission &&
+  row.admission.status ===
+    AdmissionStatus.ENROLLED &&
+  row.enrollments.length === 0
+) {
+  row.warnings.push({
+    rowNumber: row.rowNumber,
+
+    field: 'Admission Status',
+
+    code:
+      STUDENT_IMPORT_ERROR_CODES
+        .INVALID_ADMISSION_STATUS,
+
+    message:
+      'Admission skipped because no valid course enrollment is available.',
+  });
+
+  row.admission = null;
+}
+
+// =====================================
+// PRESERVE REQUIRED FIELD ERRORS
+// =====================================
+
+if (row.errors.length > 0) {
+  row.status =
+    StudentImportRowStatus.INVALID;
+
+  continue;
+}
 
     // =====================================
     // REGISTER VALID ROW SEAT ALLOCATION

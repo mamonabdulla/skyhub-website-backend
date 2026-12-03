@@ -89,13 +89,14 @@ export async function createImportedStudent(
   const data = row.student;
 
   if (
-    !data.fullName.trim() ||
-    !data.phone.trim()
-  ) {
-    throw new BadRequestException(
-      'Student name and phone number are required',
-    );
-  }
+  !data.fullName.trim() ||
+  !data.phone.trim() ||
+  !data.presentAddress?.trim()
+) {
+  throw new BadRequestException(
+    'Student name, phone number and present address are required',
+  );
+}
 
   // ========================================
   // STEP 3: LOCK STUDENT IDENTITY
@@ -158,7 +159,7 @@ export async function createImportedStudent(
         data.phone,
 
       email:
-        data.email,
+  checkedRow.student.email ?? null,
 
       alternatePhone:
         data.alternatePhone,
