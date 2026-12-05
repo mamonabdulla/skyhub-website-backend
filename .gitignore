@@ -1,3 +1,4 @@
+
 # compiled output
 /dist
 /node_modules
@@ -36,11 +37,8 @@ lerna-debug.log*
 !.vscode/extensions.json
 
 # dotenv environment variable files
-# Ignore all environment files
 .env
 .env.*
-
-# Allow the reusable configuration template
 !.env.example
 
 # temp directory
@@ -53,7 +51,7 @@ pids
 *.seed
 *.pid.lock
 
-# Diagnostic reports (https://nodejs.org/api/report.html)
+# Diagnostic reports
 report.[0-9]*.[0-9]*.[0-9]*.[0-9]*.json
 private_uploads/
 
@@ -61,3 +59,7 @@ private_uploads/
 README.backup.md
 package-lock.before-audit.json
 package.before-audit.json
+
+# Office / private data - NEVER upload
+/backups/
+/student-import-test.xlsx
